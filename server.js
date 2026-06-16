@@ -7,6 +7,7 @@ const express    = require('express');
 const http       = require('http');
 const { Server } = require('socket.io');
 const path       = require('path');
+const fs         = require('fs');
 
 const app    = express();
 const server = http.createServer(app);
@@ -19,7 +20,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
 
 // ─── 伺服器端狀態 ────────────────────────────────────────────
-const COLS = 8, ROWS = 6;
+const COLS = 60, ROWS = 40;
 const T = { FREE:'free', WORK:'work', EXIT:'exit', CORR:'corridor' };
 
 function makeDefaultLayout() {
@@ -42,7 +43,35 @@ function getInitialInventory(room) {
 }
 
 // 房間狀態 Map：roomId → RoomState
+const roomsFile = path.join(__dirname, 'rooms.json');
 const rooms = new Map();
+
+// 啟動時載入 rooms
+if (fs.existsSync(roomsFile)) {
+  try {
+    const data = JSON.parse(fs.readFileSync(roomsFile, 'utf8'));
+    data.forEach(roomData => {
+      roomData.users = new Map(); // 重置在線使用者
+      rooms.set(roomData.id, roomData);
+    });
+    console.log(`[Server] 已載入 ${data.length} 個工地資料。`);
+  } catch (e) {
+    console.error('[Server] 載入 rooms.json 失敗:', e);
+  }
+}
+
+// 每 5 秒自動儲存一次
+setInterval(() => {
+  try {
+    const data = [];
+    rooms.forEach(room => {
+      const roomCopy = { ...room };
+      delete roomCopy.users; // 不要儲存使用者的 Socket
+      data.push(roomCopy);
+    });
+    fs.writeFileSync(roomsFile, JSON.stringify(data), 'utf8');
+  } catch(e){}
+}, 5000);
 
 function getRoomState(roomId) {
   if (!rooms.has(roomId)) {
@@ -50,7 +79,7 @@ function getRoomState(roomId) {
       id: roomId,
       name: `工地 ${roomId.slice(0, 6)}`,
       cellTypes: makeDefaultLayout(),
-      cells: Array.from({ length: ROWS }, () => Array(COLS).fill(null)),
+      cellsByDay: Array.from({ length: 100 }, () => Array.from({ length: ROWS }, () => Array(COLS).fill(null))),
       inventory: (typeof room !== "undefined" ? getInitialInventory(room) : getInitialInventory(null)),
       simMode: 'layout',
       history: [],
@@ -67,7 +96,15 @@ function getRoomState(roomId) {
         ],
         before: [[0,2],[1,4],[4,3],[6,3],[8,4]],
         after:  [[0,2],[1,3],[3,3],[5,2],[7,3]]
-      }
+      },
+      materialSchedules: {
+        steel: { arrivalDay: 1, arrivalQty: 2, dailyConsume: 0.5 },
+        concrete: { arrivalDay: 2, arrivalQty: 2, dailyConsume: 1.0 },
+        formwork: { arrivalDay: 3, arrivalQty: 2, dailyConsume: 0.5 },
+        pipe: { arrivalDay: 5, arrivalQty: 2, dailyConsume: 0.5 }
+      },
+      currentDay: 1,
+      timelineDays: 10
     });
   }
   return rooms.get(roomId);
@@ -84,13 +121,16 @@ function sanitizeRoomForClient(room) {
     id:        room.id,
     name:      room.name,
     cellTypes: room.cellTypes,
-    cells:     room.cells,
+    cellsByDay: room.cellsByDay,
     inventory: room.inventory,
     simMode:   room.simMode,
     history: room.history.slice(-20),
     customMaterials: room.customMaterials,
     users:     Array.from(room.users.values()),
-    gantt:     room.gantt
+    gantt:     room.gantt,
+    materialSchedules: room.materialSchedules,
+    currentDay: room.currentDay,
+    timelineDays: room.timelineDays
   };
 }
 
@@ -118,6 +158,78 @@ function releaseColor(roomId, idx) {
 
 // ─── REST API ─────────────────────────────────────────────────
 // 取得所有現有房間列表
+const usersFile = path.join(__dirname, 'users.json');
+
+function loadUsers() {
+  if (fs.existsSync(usersFile)) {
+    try { return JSON.parse(fs.readFileSync(usersFile, 'utf8')); } catch (e) { return {}; }
+  }
+  return {};
+}
+
+function saveUsers(users) {
+  fs.writeFileSync(usersFile, JSON.stringify(users, null, 2));
+}
+
+app.post('/api/login', (req, res) => {
+  const { username, password } = req.body;
+  const users = loadUsers();
+  const user = users[username];
+  if (!user || user.password !== password) {
+    return res.status(401).json({ error: '帳號或密碼錯誤' });
+  }
+  if (!user.approved) {
+    return res.status(403).json({ error: '帳號尚未通過營造廠審核' });
+  }
+  res.json({ ok: true, username, role: user.role });
+});
+
+app.post('/api/register', (req, res) => {
+  let { username, password, role } = req.body;
+  
+  if (!/^[A-Za-z0-9]+$/.test(username)) {
+    return res.status(400).json({ error: '帳號只能包含純英文與數字！不能有特殊符號或中文。' });
+  }
+
+  const rolePrefixes = {
+    "工地主任": "SM",
+    "建築師": "ARCH",
+    "工班領班": "FM",
+    "機電工程師": "MEP",
+    "營造廠": "GC"
+  };
+  const prefix = rolePrefixes[role] || "USER";
+  if (!username.startsWith(prefix + '_')) {
+    username = `${prefix}_${username}`;
+  }
+
+  const users = loadUsers();
+  if (users[username]) {
+    return res.status(400).json({ error: '帳號已存在' });
+  }
+  users[username] = { password, role, approved: false };
+  saveUsers(users);
+  res.json({ ok: true, formattedUsername: username });
+});
+
+app.get('/api/users/pending', (req, res) => {
+  const users = loadUsers();
+  const pending = Object.keys(users).filter(u => !users[u].approved).map(u => ({ username: u, role: users[u].role }));
+  res.json(pending);
+});
+
+app.post('/api/users/approve', (req, res) => {
+  const { username } = req.body;
+  const users = loadUsers();
+  if (users[username]) {
+    users[username].approved = true;
+    saveUsers(users);
+    res.json({ ok: true });
+  } else {
+    res.status(404).json({ error: '找不到該帳號' });
+  }
+});
+
 app.get('/api/rooms', (req, res) => {
   const list = [];
   rooms.forEach((room, id) => {
@@ -132,6 +244,30 @@ app.get('/api/rooms', (req, res) => {
   res.json(list.sort((a, b) => b.createdAt - a.createdAt));
 });
 
+// 新增工地
+app.post('/api/rooms', (req, res) => {
+  const roomId = generateRoomId();
+  const room = getRoomState(roomId);
+  if (req.body && req.body.name) {
+    room.name = req.body.name.trim();
+  }
+  res.json({ id: room.id, name: room.name });
+});
+
+// 刪除工地
+app.delete('/api/rooms/:id', (req, res) => {
+  const roomId = req.params.id;
+  if (rooms.has(roomId)) {
+    io.to(roomId).emit('room:notification', { type: 'error', msg: '這塊工地已被營造廠刪除，即將中斷連線...' });
+    io.in(roomId).disconnectSockets(true);
+    rooms.delete(roomId);
+    colorUsage.delete(roomId);
+    res.json({ ok: true });
+  } else {
+    res.status(404).json({ error: 'Room not found' });
+  }
+});
+
 // 取得特定房間完整狀態
 app.get('/api/rooms/:id', (req, res) => {
   const room = rooms.get(req.params.id);
@@ -140,11 +276,15 @@ app.get('/api/rooms/:id', (req, res) => {
 });
 
 // 重置特定房間
+app.get('/api/rooms/:id/state', (req, res) => {
+  res.json(rooms.get(req.params.id) || {});
+});
+
 app.post('/api/rooms/:id/reset', (req, res) => {
   const room = rooms.get(req.params.id);
   if (!room) return res.status(404).json({ error: 'Room not found' });
   room.cellTypes = makeDefaultLayout();
-  room.cells     = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+  room.cellsByDay = Array.from({ length: 100 }, () => Array.from({ length: ROWS }, () => Array(COLS).fill(null)));
   room.inventory = (typeof room !== "undefined" ? getInitialInventory(room) : getInitialInventory(null));
   room.simMode   = 'layout';
   room.history   = [];
@@ -156,24 +296,35 @@ app.post('/api/rooms/:id/reset', (req, res) => {
   res.json({ ok: true });
 });
 
+// 接收前端錯誤與日誌
+app.post('/log', (req, res) => {
+  const { type, msg } = req.body;
+  console.log(`[BROWSER ${type}] ${msg}`);
+  res.json({ok: true});
+});
+
 // ─── Socket.IO ────────────────────────────────────────────────
 io.on('connection', (socket) => {
   let currentRoomId = null;
   let currentUser   = null;
 
   // 【加入房間】
-  socket.on('room:join', ({ roomId, nickname }) => {
+  socket.on('room:join', ({ roomId, nickname, role, siteName }) => {
     // 離開舊房間
     if (currentRoomId) leaveRoom();
 
     currentRoomId = roomId || generateRoomId();
     const room = getRoomState(currentRoomId);
+    if (siteName && siteName.trim()) {
+      room.name = siteName.trim();
+    }
 
     // 建立使用者資訊
     const color = assignColor(currentRoomId);
     currentUser = {
       id:         socket.id,
       nickname:   nickname || `訪客${Math.floor(Math.random() * 999)}`,
+      role:       role || '未定',
       color:      color.hex,
       colorIdx:   color.idx,
       cursor:     { r: -1, c: -1 },
@@ -212,9 +363,10 @@ io.on('connection', (socket) => {
     if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
     room.cellTypes[r][c] = ctype;
     // 清除材料（如果有）
-    if (room.cells[r][c]) {
-      room.inventory[room.cells[r][c]]++;
-      room.cells[r][c] = null;
+    const day = room.currentDay || 1;
+    if (room.cellsByDay[day][r][c]) {
+      room.inventory[room.cellsByDay[day][r][c]]++;
+      for (let d = day; d < 100; d++) room.cellsByDay[d][r][c] = null;
     }
     pushHistory(room, 'paint', { r, c, ctype, by: currentUser?.nickname });
     socket.to(currentRoomId).emit('cell:painted', { r, c, ctype, by: socket.id });
@@ -222,30 +374,33 @@ io.on('connection', (socket) => {
   });
 
   // 【放置材料 (Place 模式)】
-  socket.on('cell:place', ({ r, c, matType }) => {
+  socket.on('cell:place', ({ r, c, matType, cellsByDay }) => {
     if (!currentRoomId) return;
     const room = getRoomState(currentRoomId);
     if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
     if (room.cellTypes[r][c] !== T.FREE) return;
     if (room.cells[r][c]) return;
     if (room.inventory[matType] <= 0) return;
+    if (cellsByDay) room.cellsByDay = cellsByDay;
     room.cells[r][c] = matType;
     room.inventory[matType]--;
     pushHistory(room, 'place', { r, c, matType, by: currentUser?.nickname });
-    io.to(currentRoomId).emit('cell:placed', { r, c, matType, by: socket.id });
+    io.to(currentRoomId).emit('cell:placed', { r, c, matType, cellsByDay, by: socket.id });
     broadcastInventory(room, currentRoomId);
   });
 
   // 【移除材料】
-  socket.on('cell:remove', ({ r, c }) => {
+  socket.on('cell:remove', ({ r, c, cellsByDay }) => {
     if (!currentRoomId) return;
     const room = getRoomState(currentRoomId);
-    if (!room.cells[r][c]) return;
-    const matType = room.cells[r][c];
-    room.cells[r][c] = null;
+    const day = room.currentDay || 1;
+    const matType = room.cellsByDay[day][r][c];
+    if (!matType) return;
+    if (cellsByDay) room.cellsByDay = cellsByDay;
+    else for (let d = day; d < 100; d++) room.cellsByDay[d][r][c] = null; // fallback
     room.inventory[matType]++;
     pushHistory(room, 'remove', { r, c, matType, by: currentUser?.nickname });
-    io.to(currentRoomId).emit('cell:removed', { r, c, by: socket.id });
+    io.to(currentRoomId).emit('cell:removed', { r, c, cellsByDay, by: socket.id });
     broadcastInventory(room, currentRoomId);
   });
 
@@ -257,6 +412,8 @@ io.on('connection', (socket) => {
     if (!room.customMaterials) room.customMaterials = [];
     room.customMaterials.push(mat);
     room.inventory[mat.id] = 2; // Default 2 pieces
+    if (!room.materialSchedules) room.materialSchedules = {};
+    room.materialSchedules[mat.id] = { arrivalDay: 1, arrivalQty: 2, dailyConsume: 1.0 };
     
     pushHistory(room, 'add_material', { mat, by: currentUser?.nickname });
     io.to(currentRoomId).emit('room:material_added', { mat, by: socket.id });
@@ -268,6 +425,34 @@ io.on('connection', (socket) => {
     });
   });
 
+  // 【刪除自定義材料】
+  socket.on('sim:remove_material', (matId) => {
+    if (!currentRoomId) return;
+    const room = getRoomState(currentRoomId);
+    if (!room.customMaterials) return;
+    
+    // Check if it's a built-in material (prevent deletion)
+    const builtIn = ['steel', 'concrete', 'formwork', 'pipe'];
+    if (builtIn.includes(matId)) return;
+    
+    room.customMaterials = room.customMaterials.filter(m => m.id !== matId);
+    delete room.inventory[matId];
+    if (room.materialSchedules) delete room.materialSchedules[matId];
+    
+    for (let d = 1; d < 100; d++) {
+      if (!room.cellsByDay[d]) continue;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (room.cellsByDay[d][r][c] === matId) room.cellsByDay[d][r][c] = null;
+        }
+      }
+    }
+    
+    pushHistory(room, 'remove_material', { matId, by: currentUser?.nickname });
+    io.to(currentRoomId).emit('room:material_removed', { matId, by: socket.id });
+    io.to(currentRoomId).emit('sim:resetted', { cellsByDay: room.cellsByDay, inventory: room.inventory, by: socket.id });
+  });
+
   // 【更新甘特圖】
   socket.on('gantt:update', (data) => {
     if (!currentRoomId) return;
@@ -277,17 +462,39 @@ io.on('connection', (socket) => {
     socket.to(currentRoomId).emit('gantt:updated', room.gantt);
   });
 
+  // 【更新材料排程】
+  socket.on('schedule:update', (data) => {
+    if (!currentRoomId) return;
+    const room = getRoomState(currentRoomId);
+    if (data.materialSchedules) room.materialSchedules = data.materialSchedules;
+    if (data.timelineDays !== undefined) room.timelineDays = data.timelineDays;
+    pushHistory(room, 'schedule_update', { by: currentUser?.nickname });
+    io.to(currentRoomId).emit('schedule:updated', {
+      materialSchedules: room.materialSchedules,
+      timelineDays: room.timelineDays,
+      by: socket.id
+    });
+  });
+
+  // 【更新時間軸天數】
+  socket.on('timeline:change-day', ({ day }) => {
+    if (!currentRoomId) return;
+    const room = getRoomState(currentRoomId);
+    room.currentDay = day;
+    socket.to(currentRoomId).emit('timeline:changed-day', { day, by: socket.id });
+  });
+
   // 【切換模式】
   socket.on('mode:change', ({ mode }) => {
     if (!currentRoomId) return;
     const room = getRoomState(currentRoomId);
     if (mode === 'place') {
       // 重置材料
-      room.cells     = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+      room.cellsByDay = Array.from({ length: 100 }, () => Array.from({ length: ROWS }, () => Array(COLS).fill(null)));
       room.inventory = (typeof room !== "undefined" ? getInitialInventory(room) : getInitialInventory(null));
     }
     room.simMode = mode;
-    io.to(currentRoomId).emit('mode:changed', { mode, by: socket.id, cells: room.cells, inventory: room.inventory });
+    io.to(currentRoomId).emit('mode:changed', { mode, by: socket.id, cellsByDay: room.cellsByDay, inventory: room.inventory });
     socket.to(currentRoomId).emit('room:notification', {
       type: 'info',
       msg:  `${currentUser?.nickname || '某人'} 切換至${mode === 'layout' ? '佈局設定' : '材料放置'}模式`
@@ -295,21 +502,16 @@ io.on('connection', (socket) => {
   });
 
   // 【AI 自動最佳化】
-  socket.on('sim:auto_optimize', ({ plan }) => {
+  socket.on('sim:auto_optimize', ({ cellsByDay }) => {
     if (!currentRoomId) return;
     const room = getRoomState(currentRoomId);
-    // 重置後套用計畫
-    room.cells     = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
-    room.inventory = (typeof room !== "undefined" ? getInitialInventory(room) : getInitialInventory(null));
-    plan.forEach(({ r, c, matType }) => {
-      if (room.inventory[matType] > 0 && room.cellTypes[r][c] === T.FREE && !room.cells[r][c]) {
-        room.cells[r][c] = matType;
-        room.inventory[matType]--;
-      }
-    });
+    // 直接套用前端運算完成的排程結果
+    if (cellsByDay) {
+      room.cellsByDay = cellsByDay;
+    }
     pushHistory(room, 'auto_optimize', { by: currentUser?.nickname });
     io.to(currentRoomId).emit('sim:optimized', {
-      cells: room.cells, inventory: room.inventory, by: socket.id
+      cellsByDay: room.cellsByDay, inventory: room.inventory, by: socket.id
     });
     socket.to(currentRoomId).emit('room:notification', {
       type: 'success',
@@ -321,10 +523,22 @@ io.on('connection', (socket) => {
   socket.on('sim:reset', () => {
     if (!currentRoomId) return;
     const room = getRoomState(currentRoomId);
-    room.cells     = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    room.cellsByDay = Array.from({ length: 100 }, () => Array.from({ length: ROWS }, () => Array(COLS).fill(null)));
     room.inventory = (typeof room !== "undefined" ? getInitialInventory(room) : getInitialInventory(null));
+    room.currentDay = 1;
+    room.materialSchedules = {
+      steel: { arrivalDay: 1, arrivalQty: 2, dailyConsume: 0.5 },
+      concrete: { arrivalDay: 2, arrivalQty: 2, dailyConsume: 1.0 },
+      formwork: { arrivalDay: 3, arrivalQty: 2, dailyConsume: 0.5 },
+      pipe: { arrivalDay: 5, arrivalQty: 2, dailyConsume: 0.5 }
+    };
+    if (room.customMaterials) {
+      room.customMaterials.forEach(m => {
+        room.materialSchedules[m.id] = { arrivalDay: 1, arrivalQty: 2, dailyConsume: 1.0 };
+      });
+    }
     pushHistory(room, 'reset', { by: currentUser?.nickname });
-    io.to(currentRoomId).emit('sim:resetted', { cells: room.cells, inventory: room.inventory, by: socket.id });
+    io.to(currentRoomId).emit('sim:resetted', { cellsByDay: room.cellsByDay, inventory: room.inventory, by: socket.id });
     socket.to(currentRoomId).emit('room:notification', {
       type: 'warning',
       msg:  `${currentUser?.nickname || '某人'} 重置了模擬器`
@@ -423,7 +637,22 @@ function broadcastInventory(room, roomId) {
 // ─── 啟動 ──────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
-  console.log(`\n🏗️  SmartSite Pro 協作伺服器啟動`);
-  console.log(`📡  http://localhost:${PORT}`);
-  console.log(`🔌  Socket.IO 即時協作已啟用\n`);
+  console.log(`\n🚀 SmartSite Pro 協作伺服器已啟動`);
+  console.log(`🌐 http://localhost:${PORT}`);
+  console.log(`🔌 Socket.IO 房間系統已就緒\n`);
+});
+
+// 優雅關機與 Nodemon 重啟處理 (確保關閉前存檔)
+function gracefulShutdown() {
+  saveRooms();
+  process.exit(0);
+}
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);
+process.once('SIGUSR2', function () {
+  saveRooms();
+  process.kill(process.pid, 'SIGUSR2');
+});
+process.on('exit', () => {
+  saveRooms();
 });

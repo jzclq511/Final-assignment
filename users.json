@@ -1,0 +1,12 @@
+{
+  "jzclq511": {
+    "password": "123456",
+    "role": "營造廠",
+    "approved": true
+  },
+  "SM_111111": {
+    "password": "111111",
+    "role": "工地主任",
+    "approved": true
+  }
+}

@@ -8,10 +8,31 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Noto+Sans+TC:wght@300;400;500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=1.1" />
   <link rel="stylesheet" href="collab.css" />
 </head>
 <body>
+  <script>
+    (function() {
+      function sendLog(type, args) {
+        fetch('/log', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type, msg: Array.from(args).map(String).join(' ') })
+        }).catch(e => {});
+      }
+      window.onerror = function(msg, url, line, col, error) {
+        sendLog('ERROR', [msg, url, line, col]);
+        return false;
+      };
+      window.addEventListener('unhandledrejection', function(e) {
+        sendLog('UNHANDLED', [e.reason]);
+      });
+      const origLog = console.log, origErr = console.error;
+      console.log = function() { origLog.apply(console, arguments); sendLog('LOG', arguments); };
+      console.error = function() { origErr.apply(console, arguments); sendLog('ERR', arguments); };
+    })();
+  </script>
 
   <!-- ===== NAV ===== -->
   <nav class="navbar" id="navbar">
@@ -21,14 +42,14 @@
         <span class="logo-text">SmartSite<em>Pro</em></span>
       </div>
       <ul class="nav-links">
+        <li><a href="#schedule">排程甘特</a></li>
+        <li><a href="#simulator">互動模擬</a></li>
+        <li><a href="#calculator">成本計算</a></li>
         <li><a href="#problems">問題分析</a></li>
         <li><a href="#solutions">最佳化方案</a></li>
+        <li><a href="#methodology">研究方法</a></li>
         <li><a href="#benefits">效益展示</a></li>
         <li><a href="#analysis">數據圖表</a></li>
-        <li><a href="#schedule">排程甘特</a></li>
-        <li><a href="#methodology">研究方法</a></li>
-        <li><a href="#calculator">成本計算</a></li>
-        <li><a href="#simulator">互動模擬</a></li>
       </ul>
       <div class="nav-badge" id="navBadge">
         <span class="pulse-dot"></span> LIVE SYSTEM
@@ -41,6 +62,7 @@
           <span id="ncCount">0</span> 人線上
         </div>
         <button class="nc-share-btn" id="ncShareBtn" title="複製邀請連結">🔗 邀請</button>
+        <button class="nc-logout-btn" id="ncLogoutBtn" title="登出系統" style="background: rgba(255,71,87,0.1); color: #ff4757; border: 1px solid rgba(255,71,87,0.3); border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 0.8rem; margin-left: 8px;">🚪 登出</button>
       </div>
     </div>
   </nav>
@@ -90,13 +112,400 @@
     </div>
   </section>
 
+  <!-- ===== SCHEDULE ===== -->
+  <section class="schedule" id="schedule">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">CONSTRUCTION SCHEDULE</div>
+        <h2 class="section-title">施工排程<span class="accent">甘特圖</span></h2>
+        <p class="section-desc">材料配置最佳化如何帶動整體施工時程提前完成</p>
+      </div>
+      <div class="gantt-card reveal">
+        <div class="gantt-toolbar">
+          <div class="gantt-tabs">
+            <span style="color:var(--text-main); font-weight:700; font-size:1.1rem; line-height: 2;">目前排程</span>
+            <button class="gtab-edit" id="editGanttBtn" style="background:transparent; border:1px solid var(--border-glow); color:var(--accent); border-radius:8px; padding:0.4rem 1rem; cursor:pointer; font-weight:600; margin-left:15px;">✏️ 編輯排程</button>
+          </div>
+          <div class="gantt-summary" id="ganttSummary">
+            <span id="ganttTotalDays">總工期：<strong>84天</strong></span>
+          </div>
+        </div>
+        <div class="gantt-wrap">
+          <canvas id="ganttCanvas"></canvas>
+        </div>
+        <div class="gantt-phases" id="ganttPhases"></div>
+        
+        <!-- 材料進退場與消耗排程設定 (移到甘特圖下方) -->
+        <div class="schedule-panel" id="schedulePanel" style="margin-top:2rem; padding-top:1.5rem; border-top:1px solid var(--border-glow);">
+          <div class="sp-top">
+            <span class="sp-live"><span class="sp-dot" style="background:#8b5cf6"></span>📅 材料排程與消耗時程</span>
+          </div>
+          <div class="schedule-settings">
+            <div class="schedule-days-row" style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <label style="font-size: 0.85rem; color: #8aa8c8;">模擬總天數：</label>
+                <input type="number" id="schedTotalDays" value="10" min="5" max="100" readonly style="width:60px; background:rgba(255,255,255,0.05); border:1px solid #444; color:#888; border-radius:4px; padding:4px; text-align:center; cursor: not-allowed;"> 天
+              </div>
+              <div style="display:flex; gap: 8px;">
+                <select id="quickAddMatSelect" style="background: rgba(255,255,255,0.1); color: #fff; border: 1px solid var(--border-glow); border-radius: 4px; padding: 4px; font-size: 0.8rem; cursor: pointer;">
+                  <option value="" disabled selected style="background: #1e293b; color: #fff;">快速新增常用...</option>
+                  <option value="steel" style="background: #1e293b; color: #fff;">鋼筋</option>
+                  <option value="concrete" style="background: #1e293b; color: #fff;">混泥土</option>
+                  <option value="formwork" style="background: #1e293b; color: #fff;">模板</option>
+                  <option value="pipe" style="background: #1e293b; color: #fff;">管線</option>
+                </select>
+                <button id="addCustomMatBtn" class="lp-confirm-btn" style="background: rgba(0,255,208,0.1); color: #00ffd0; border: 1px dashed #00ffd0; cursor: pointer; padding: 4px 8px; font-size:0.8rem;">+ 新增自訂</button>
+              </div>
+            </div>
+            <div class="schedule-list" id="schedList" style="display: flex; flex-direction: column; gap: 12px;">
+              <!-- 由 JS 動態生成材料排程輸入列 -->
+            </div>
+            
+
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== SIMULATOR ===== -->
+  <section class="simulator" id="simulator">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">INTERACTIVE SIMULATOR · REAL-TIME COLLABORATION</div>
+        <h2 class="section-title">互動式<span class="accent">最佳化模擬器</span></h2>
+        <p class="section-desc">多人即時協作 — 拖曳材料至工地格網，所有人同步看見操作變化</p>
+      </div>
+
+      <!-- 協作狀態列 -->
+      <div class="collab-bar" id="collabBar">
+        <div class="cb-left">
+          <span class="cb-live-dot"></span>
+          <span id="cbRoomName">未連線</span>
+          <span class="cb-sep">·</span>
+          <span id="cbOnline">0</span> 人協作中
+        </div>
+        <div class="cb-users" id="cbUsers"></div>
+        <div class="cb-right">
+          <button class="cb-btn" id="cbShareBtn">🔗 邀請協作</button>
+          <button class="cb-btn cb-btn-history" id="cbHistoryBtn">📋 操作記錄</button>
+        </div>
+      </div>
+
+      <div class="sim-layout">
+        <!-- LEFT: Grid + Toolbox -->
+        <div class="sim-left">
+
+          <!-- ── 模式切換列 ── -->
+          <div class="sim-mode-bar">
+            <button class="mode-tab active" id="modeLayoutBtn">📐 設定佈局</button>
+            <button class="mode-tab" id="modePlaceBtn">🔧 放置材料</button>
+            <span class="mode-tip" id="modeTip">先繪製工地格網配置，再放置材料</span>
+          </div>
+
+          <!-- ── 佈局繪製面板 (layout mode) ── -->
+          <div class="layout-palette" id="layoutPalette">
+            <div class="lp-hint">選擇類型 → 點擊或拖曳格子進行繪製</div>
+            <div class="lp-types">
+              <button class="lp-btn lp-active" data-ctype="work">
+                <span class="lp-swatch lp-sw-work"></span>施工區
+              </button>
+              <button class="lp-btn" data-ctype="exit">
+                <span class="lp-swatch lp-sw-exit"></span>安全出口
+              </button>
+              <button class="lp-btn" data-ctype="corridor">
+                <span class="lp-swatch lp-sw-corr"></span>安全走廊
+              </button>
+              <button class="lp-btn" data-ctype="free">
+                <span class="lp-swatch lp-sw-free"></span>可配置區
+              </button>
+            </div>
+            <div class="lp-bottom">
+              <button class="lp-reset-btn" id="resetLayoutBtn">↺ 重置預設</button>
+              <button class="lp-confirm-btn" id="confirmLayoutBtn">✅ 確認佈局，開始放置</button>
+            </div>
+          </div>
+
+          <div class="toolbox">
+            <div class="toolbox-title">材料工具箱 <span class="tb-hint">拖曳至格網</span></div>
+            <div class="mat-tools" id="matTools">
+              <div class="mat-tool" data-type="steel" draggable="true">
+                <div class="mt-swatch swatch-steel"></div>
+                <span class="mt-name">鋼筋</span>
+                <span class="mt-cnt" id="cnt_steel">×2</span>
+                <span class="mt-freq freq-high">高頻</span>
+              </div>
+              <div class="mat-tool" data-type="concrete" draggable="true">
+                <div class="mt-swatch swatch-concrete"></div>
+                <span class="mt-name">混凝土</span>
+                <span class="mt-cnt" id="cnt_concrete">×2</span>
+                <span class="mt-freq freq-high">高頻</span>
+              </div>
+              <div class="mat-tool" data-type="formwork" draggable="true">
+                <div class="mt-swatch swatch-formwork"></div>
+                <span class="mt-name">模板</span>
+                <span class="mt-cnt" id="cnt_formwork">×2</span>
+                <span class="mt-freq freq-mid">中頻</span>
+              </div>
+              <div class="mat-tool" data-type="pipe" draggable="true">
+                <div class="mt-swatch swatch-pipe"></div>
+                <span class="mt-name">管線</span>
+                <span class="mt-cnt" id="cnt_pipe">×2</span>
+                <span class="mt-freq freq-low">低頻</span>
+              </div>
+            </div>
+            <div class="toolbox-note">💡 雙擊格內材料可移除</div>
+          </div>
+
+          <div class="grid-wrap">
+            <div class="site-grid" id="siteGrid"></div>
+            <div class="grid-legend">
+              <span><i class="lg-box lg-work"></i>施工區</span>
+              <span><i class="lg-box lg-exit"></i>安全出口</span>
+              <span><i class="lg-box lg-free"></i>可配置區</span>
+              <span><i class="lg-box lg-corr"></i>安全走廊</span>
+            </div>
+            <!-- ── 時間軸播放器 ── -->
+            <div class="timeline-player" id="timelinePlayer" style="display:none;">
+              <div class="tp-controls">
+                <button id="tpPrevBtn" class="tp-btn" title="前一天">◀</button>
+                <button id="tpPlayBtn" class="tp-btn tp-play" title="播放模擬">▶ 播放</button>
+                <button id="tpNextBtn" class="tp-btn" title="後一天">▶</button>
+              </div>
+              <div class="tp-slider-wrap">
+                <span class="tp-day-lbl">第 <strong id="tpCurrentDay">1</strong> 天</span>
+                <div class="tp-track-wrap">
+                  <input type="range" id="tpSlider" min="1" max="10" value="1" step="1" class="tp-slider">
+                  <div class="tp-milestones" id="tpMilestones"></div>
+                </div>
+                <span class="tp-total-lbl">共 <strong id="tpTotalDays">10</strong> 天</span>
+              </div>
+              <!-- 圖例 -->
+              <div class="tp-legend" id="tpLegend">
+                <span class="tp-legend-item"><span class="tp-legend-dot phase"></span>工項開始</span>
+                <span class="tp-legend-item"><span class="tp-legend-dot arrival"></span>材料進場</span>
+                <span class="tp-legend-item"><span class="tp-legend-dot today"></span>目前日期</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sim-actions">
+            <button id="autoOptBtn" class="btn-ai">⚡ AI 自動最佳化</button>
+            <button id="heatmapBtn" class="btn-reset">🔥 熱度圖</button>
+            <button id="undoBtn"    class="btn-reset" title="Ctrl+Z">↩ 撤销</button>
+            <button id="redoBtn"    class="btn-reset" title="Ctrl+Y">↪ 重做</button>
+            <button id="resetBtn"   class="btn-reset">↺ 重置</button>
+          </div>
+        </div>
+
+        <!-- CENTER: Cursor overlay (injected by JS) -->
+        <!-- RIGHT: Score Panel -->
+        <div class="sim-right">
+          <div class="score-panel">
+            <div class="sp-top">
+              <span class="sp-live"><span class="sp-dot"></span>AI 即時評估</span>
+            </div>
+
+            <div class="overall-wrap">
+              <div class="overall-ring-box">
+                <svg viewBox="0 0 120 120" id="overallSvg">
+                  <circle class="or-bg"   cx="60" cy="60" r="50"/>
+                  <circle class="or-prog" cx="60" cy="60" r="50" id="orProg"/>
+                </svg>
+                <div class="overall-num-box">
+                  <span id="overallNum">0</span><small>/100</small>
+                </div>
+              </div>
+              <div class="overall-text">
+                <p class="ov-label">綜合評分</p>
+                <p class="ov-status" id="ovStatus">尚未配置材料</p>
+                <div class="grade-chip" id="gradeChip">—</div>
+              </div>
+            </div>
+
+            <div class="score-bars">
+              <div class="sbar-row">
+                <span class="sbar-lbl">📏 搬運距離</span>
+                <span class="sbar-num" id="numDist">0</span>
+              </div>
+              <div class="sbar-track"><div class="sbar-fill fill-blue"  id="barDist"  style="width:0%"></div></div>
+
+              <div class="sbar-row">
+                <span class="sbar-lbl">🔀 動線衝突</span>
+                <span class="sbar-num" id="numConf">0</span>
+              </div>
+              <div class="sbar-track"><div class="sbar-fill fill-cyan"  id="barConf"  style="width:0%"></div></div>
+
+              <div class="sbar-row">
+                <span class="sbar-lbl">🛡️ 安全通道</span>
+                <span class="sbar-num" id="numSafe">0</span>
+              </div>
+              <div class="sbar-track"><div class="sbar-fill fill-green" id="barSafe"  style="width:0%"></div></div>
+
+              <div class="sbar-row">
+                <span class="sbar-lbl">⚡ 施工效率</span>
+                <span class="sbar-num" id="numEff">0</span>
+              </div>
+              <div class="sbar-track"><div class="sbar-fill fill-orange" id="barEff"  style="width:0%"></div></div>
+            </div>
+
+            <div class="ai-box" id="aiBox">
+              <div class="ai-avatar">🤖</div>
+              <div class="ai-msg">
+                <strong>AI 建議</strong>
+                <p id="aiMsg">請拖曳材料至工地格網，AI 將即時分析您的配置方案並給出優化建議。</p>
+              </div>
+            </div>
+
+            <!-- 庫存與進場建議 -->
+            <div class="sched-warnings" id="schedWarnings" style="margin-top:10px; display:flex; flex-direction:column; gap:6px;"></div>
+
+          </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- 聊天室 -->
+      <div class="chat-panel" id="chatPanel">
+        <div class="chat-header">
+          <span>💬 協作聊天室</span>
+          <span class="chat-count" id="chatCount">0</span>
+        </div>
+        <div class="chat-messages" id="chatMessages"></div>
+        <div class="chat-input-row">
+          <input type="text" id="chatInput" class="chat-input" placeholder="輸入訊息… (Enter 送出)" maxlength="200" />
+          <button id="chatSendBtn" class="chat-send-btn">送出</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== CALCULATOR ===== -->
+  <section class="calculator" id="calculator">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">ROI CALCULATOR</div>
+        <h2 class="section-title">成本節省<span class="accent">試算表</span></h2>
+        <p class="section-desc">結合甘特排程與 2D 最佳化模擬，立即試算導入系統後可省下的隱性搬運成本</p>
+      </div>
+
+      <div class="calc-layout">
+        <div class="calc-inputs">
+          <h3 class="ci-title">工地參數設定</h3>
+
+          <div class="ci-row">
+            <div class="ci-label">
+              <span>工地面積</span>
+              <strong id="vArea">1000 m²</strong>
+            </div>
+            <input type="range" id="rArea" class="calc-slider" min="200" max="5000" step="100" value="1000">
+            <div class="ci-range-labels"><span>200m²</span><span>5000m²</span></div>
+          </div>
+
+          <div class="ci-row">
+            <div class="ci-label">
+              <span>工人數量</span>
+              <strong id="vWorkers">50 人</strong>
+            </div>
+            <input type="range" id="rWorkers" class="calc-slider" min="10" max="300" step="10" value="50">
+            <div class="ci-range-labels"><span>10人</span><span>300人</span></div>
+          </div>
+
+          <div class="ci-row">
+            <div class="ci-label">
+              <span>總工期</span>
+              <strong id="vDays">180 天</strong>
+            </div>
+            <input type="range" id="rDays" class="calc-slider" min="30" max="730" step="10" value="180">
+            <div class="ci-range-labels"><span>30天</span><span>730天</span></div>
+          </div>
+
+          <div class="ci-row">
+            <div class="ci-label">
+              <span>工人日薪</span>
+              <strong id="vWage">2500 元</strong>
+            </div>
+            <input type="range" id="rWage" class="calc-slider" min="1000" max="6000" step="100" value="2500">
+            <div class="ci-range-labels"><span>1000元</span><span>6000元</span></div>
+          </div>
+
+          <div class="calc-note">※ 計算基於 2D 模擬器平均減少 38% 搬運距離與甘特圖縮短 5% 無效工時之研究數據</div>
+        </div>
+
+        <div class="calc-results">
+          <div class="cr-header">
+            <span class="cr-badge"><span class="cr-dot"></span>即時試算結果</span>
+            <button id="exportReportBtn" style="background:transparent; border:1px solid rgba(0,255,208,0.35); color:#00ffd0; border-radius:8px; padding:0.35rem 0.9rem; cursor:pointer; font-size:0.78rem; font-weight:600;">📄 匯出報告</button>
+          </div>
+          <div class="cr-grid">
+            <div class="cr-card" id="crHours">
+              <svg class="cr-ring-svg" viewBox="0 0 80 80">
+                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
+                <circle class="cr-ring-fill" id="ringHours" cx="40" cy="40" r="32" style="stroke:#00b4ff"/>
+              </svg>
+              <div class="cr-ring-center">
+                <div class="cr-icon">⏱️</div>
+                <div class="cr-num" id="numHours">0</div>
+                <div class="cr-unit">工時</div>
+              </div>
+              <div class="cr-label">節省搬運工時</div>
+            </div>
+            <div class="cr-card" id="crCost">
+              <svg class="cr-ring-svg" viewBox="0 0 80 80">
+                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
+                <circle class="cr-ring-fill" id="ringCost" cx="40" cy="40" r="32" style="stroke:#00ffd0"/>
+              </svg>
+              <div class="cr-ring-center">
+                <div class="cr-icon">💰</div>
+                <div class="cr-num" id="numCost">0</div>
+                <div class="cr-unit">元</div>
+              </div>
+              <div class="cr-label">節省勞務成本</div>
+            </div>
+            <div class="cr-card" id="crConflict">
+              <svg class="cr-ring-svg" viewBox="0 0 80 80">
+                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
+                <circle class="cr-ring-fill" id="ringConflict" cx="40" cy="40" r="32" style="stroke:#ff6b35"/>
+              </svg>
+              <div class="cr-ring-center">
+                <div class="cr-icon">🔀</div>
+                <div class="cr-num" id="numConflict">0</div>
+                <div class="cr-unit">次</div>
+              </div>
+              <div class="cr-label">減少動線衝突</div>
+            </div>
+            <div class="cr-card" id="crSafety">
+              <svg class="cr-ring-svg" viewBox="0 0 80 80">
+                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
+                <circle class="cr-ring-fill" id="ringSafety" cx="40" cy="40" r="32" style="stroke:#ffc947"/>
+              </svg>
+              <div class="cr-ring-center">
+                <div class="cr-icon">🛡️</div>
+                <div class="cr-num" id="numSafety">0</div>
+                <div class="cr-unit">件</div>
+              </div>
+              <div class="cr-label">預防安全事故</div>
+            </div>
+          </div>
+          <div class="cr-total">
+            <div class="crt-label">預估總節省效益</div>
+            <div class="crt-val" id="totalSave">NT$ 0</div>
+            <div class="crt-sub">（含直接人工成本 + 停工損失估算）</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== PROBLEMS ===== -->
   <section class="problems" id="problems">
     <div class="container">
       <div class="section-header">
         <div class="section-tag">PROBLEM ANALYSIS</div>
-        <h2 class="section-title">傳統工地<span class="accent">痛點</span>剖析</h2>
-        <p class="section-desc">未經規劃的材料堆放不只影響效率，更潛藏安全風險</p>
+        <h2 class="section-title">傳統工地空間管理的<span class="accent">四大痛點</span></h2>
+        <p class="section-desc">缺乏排程與空間連動，導致嚴重的隱性成本與安全風險</p>
       </div>
 
       <div class="problems-grid">
@@ -106,12 +515,12 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"/></svg>
           </div>
           <div class="card-body">
-            <h3>材料隨意堆置</h3>
-            <p>缺乏系統規劃，材料散落各處，難以快速定位，導致尋找材料時間浪費。</p>
+            <h3>排程與空間脫鉤</h3>
+            <p>傳統排程缺乏與平面配置連動，導致材料在尚未施工前就提早進場，堆滿工地阻礙動線，引發嚴重空間衝突。</p>
           </div>
           <div class="card-metric">
             <span class="metric-val">+30%</span>
-            <span class="metric-label">尋料時間</span>
+            <span class="metric-label">無效閒置空間</span>
           </div>
         </div>
 
@@ -120,12 +529,12 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </div>
           <div class="card-body">
-            <h3>搬運距離過長</h3>
-            <p>材料堆放位置距施工點過遠，人力與機具往返耗時，直接增加工期與成本。</p>
+            <h3>無法量化搬運壓力</h3>
+            <p>材料擺放依賴經驗，缺乏數據佐證，導致高日耗材料被放置於遠處，二次搬運成本隨之激增。</p>
           </div>
           <div class="card-metric">
             <span class="metric-val">+45%</span>
-            <span class="metric-label">搬運工時</span>
+            <span class="metric-label">二次搬運工時</span>
           </div>
         </div>
 
@@ -134,12 +543,12 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
           </div>
           <div class="card-body">
-            <h3>施工動線衝突</h3>
-            <p>材料搬運路徑與施工機具動線重疊，頻繁停工等待，嚴重影響施工節奏。</p>
+            <h3>施工動線未經預測</h3>
+            <p>無法在實作前進行 2D 模擬預演，直到機具進場後才發現路徑被佔用，引發等工與進度延宕。</p>
           </div>
           <div class="card-metric">
             <span class="metric-val">+28%</span>
-            <span class="metric-label">停工次數</span>
+            <span class="metric-label">現場衝突停工</span>
           </div>
         </div>
 
@@ -148,12 +557,12 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           </div>
           <div class="card-body">
-            <h3>安全風險升高</h3>
-            <p>堆放不當造成材料傾倒、通道阻塞、緊急逃生受阻，職業傷害事故率攀升。</p>
+            <h3>缺乏協作共識風險</h3>
+            <p>各包商與營造廠各行其是，資訊不透明，導致工地現場溝通成本高昂與安全風險增加。</p>
           </div>
           <div class="card-metric">
             <span class="metric-val">+60%</span>
-            <span class="metric-label">事故風險</span>
+            <span class="metric-label">資訊落差風險</span>
           </div>
         </div>
 
@@ -192,8 +601,8 @@
     <div class="container">
       <div class="section-header">
         <div class="section-tag">OPTIMIZATION SYSTEM</div>
-        <h2 class="section-title">智慧化<span class="accent">最佳化方案</span></h2>
-        <p class="section-desc">四大核心模組，全面提升工地材料管理效能</p>
+        <h2 class="section-title">SmartSite Pro <span class="accent">最佳化解決方案</span></h2>
+        <p class="section-desc">結合 CPM 排程、2D 互動模擬與 Socket 即時協作的全方位系統</p>
       </div>
 
       <div class="solutions-grid">
@@ -202,10 +611,10 @@
           <div class="sol-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
           </div>
-          <h3>材料分類配置</h3>
-          <p>依照材料種類、使用頻率與施工順序，智慧分配存放區域，減少交叉作業干擾。</p>
+          <h3>互動式 2D 模擬器</h3>
+          <p>支援拖曳式網格配置，讓工地主任直覺設定材料位置，並內建碰撞偵測與即時庫存驗證防呆機制。</p>
           <ul class="sol-tags">
-            <li>BIM 模型整合</li><li>RFID 定位追蹤</li><li>動態重排</li>
+            <li>拖曳配置</li><li>防呆驗證</li><li>空間分級</li>
           </ul>
         </div>
 
@@ -214,10 +623,10 @@
           <div class="sol-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
           </div>
-          <h3>最佳動線規劃</h3>
-          <p>運用最短路徑演算法，規劃材料搬運路線，有效避開施工機具衝突點。</p>
+          <h3>AI 自動排程與最佳化</h3>
+          <p>演算法依據距離、衝突點與日消耗量自動找出最佳擺放點，甚至主動建議「提早進場」以舒緩庫存壓力。</p>
           <ul class="sol-tags">
-            <li>路徑最佳化</li><li>衝突偵測</li><li>即時更新</li>
+            <li>自動排位</li><li>時間差調度</li><li>瓶頸懲罰</li>
           </ul>
         </div>
 
@@ -226,10 +635,10 @@
           <div class="sol-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>
           </div>
-          <h3>區域分級管理</h3>
-          <p>將工地劃分為施工區、緩衝區、材料區與安全走廊，明確邊界確保人機分離。</p>
+          <h3>搬運壓力熱度圖分析</h3>
+          <p>將「距離 x 日消耗量」視覺化，透過深紅色漸層即時呈現高壓力區域，精準抓出動線瓶頸。</p>
           <ul class="sol-tags">
-            <li>安全圍籬設定</li><li>權限管控</li><li>即時監控</li>
+            <li>視覺化監控</li><li>即時重算</li><li>壓力預警</li>
           </ul>
         </div>
 
@@ -238,10 +647,10 @@
           <div class="sol-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           </div>
-          <h3>搬運效率監測</h3>
-          <p>即時追蹤搬運次數、距離與時間，透過數據回饋持續優化配置策略。</p>
+          <h3>多人即時協作系統</h3>
+          <p>結合 Socket.IO 打造營造業的 Google Docs，支援專案房間隔離與即時操作廣播，達成零延遲決策。</p>
           <ul class="sol-tags">
-            <li>IoT 感測整合</li><li>效率儀表板</li><li>AI 預測</li>
+            <li>即時同步</li><li>權限審核</li><li>狀態廣播</li>
           </ul>
         </div>
       </div>
@@ -303,6 +712,103 @@
     </div>
   </section>
 
+  <!-- ===== METHODOLOGY ===== -->
+  <section class="methodology" id="methodology">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">RESEARCH METHODOLOGY</div>
+        <h2 class="section-title">研究方法與<span class="accent">演算法說明</span></h2>
+        <p class="section-desc">本研究結合 CPM 排程、2D 網格模擬與 AI 最佳化演算法，建立智慧材料堆放模型</p>
+      </div>
+
+      <div class="method-flow">
+        <div class="mflow-step reveal" data-index="0">
+          <div class="mf-icon" style="--c:#3d8bff">📊</div>
+          <div class="mf-num">01</div>
+          <h4>排程參數定義</h4>
+          <p>輸入各工項的起始日、工期，以及每日材料消耗量，由系統推算總需求。</p>
+          <div class="mf-tags"><span>日消耗</span><span>甘特排程</span></div>
+        </div>
+        <div class="mflow-arrow">➡️</div>
+        <div class="mflow-step reveal" data-index="1">
+          <div class="mf-icon" style="--c:#8b5cf6">🏗️</div>
+          <div class="mf-num">02</div>
+          <h4>空間網格化佈局</h4>
+          <p>將 2D 平面切分為微型矩陣，定義障礙物、施工區與可用之放置空間。</p>
+          <div class="mf-tags"><span>2D 矩陣</span><span>空間標記</span></div>
+        </div>
+        <div class="mflow-arrow">➡️</div>
+        <div class="mflow-step reveal" data-index="2">
+          <div class="mf-icon" style="--c:#ff6b35">⏱️</div>
+          <div class="mf-num">03</div>
+          <h4>CPM 動態連動</h4>
+          <p>當甘特圖工期變動時，系統自動同步推算各材料的「最佳進場日」與數量。</p>
+          <div class="mf-tags"><span>關鍵路徑</span><span>時間連動</span></div>
+        </div>
+        <div class="mflow-arrow">➡️</div>
+        <div class="mflow-step reveal" data-index="3">
+          <div class="mf-icon" style="--c:#ffc947">🧠</div>
+          <div class="mf-num">04</div>
+          <h4>最佳化演算</h4>
+          <p>結合貪婪演算法與時間差調度，在空間不足時建議「提前進場」以分散壓力。</p>
+          <div class="mf-tags"><span>時間差調配</span><span>自動排位</span></div>
+        </div>
+        <div class="mflow-arrow">➡️</div>
+        <div class="mflow-step reveal" data-index="4">
+          <div class="mf-icon" style="--c:#00d68f">✅</div>
+          <div class="mf-num">05</div>
+          <h4>即時評分回饋</h4>
+          <p>每次配置變更皆會觸發評分機制，針對距離、衝突與空間效率進行多維度重算。</p>
+          <div class="mf-tags"><span>熱度圖</span><span>多維度評分</span></div>
+        </div>
+      </div>
+
+      <div class="algo-cards">
+        <div class="algo-card reveal">
+          <div class="ac-header">
+            <span class="ac-icon">📉</span>
+            <h4>搬運壓力函數</h4>
+          </div>
+          <div class="ac-formula">
+            <code>min Σ (d<sub>ij</sub> × q<sub>i</sub>)</code>
+          </div>
+          <p>最小化「材料至施工點距離」與「日消耗量」之乘積總和。</p>
+          <ul class="ac-vars">
+            <li><code>d<sub>ij</sub></code>：材料 i 至施工點 j 之距離</li>
+            <li><code>q<sub>i</sub></code>：材料 i 之每日消耗數量</li>
+          </ul>
+        </div>
+        <div class="algo-card reveal">
+          <div class="ac-header">
+            <span class="ac-icon">⏱️</span>
+            <h4>動態排程公式</h4>
+          </div>
+          <div class="ac-formula">
+            <code>ArrivalQty = D<sub>phase</sub> × q<sub>i</sub></code>
+          </div>
+          <p>總進場數量隨甘特圖工期動態計算，確保不堆積多餘材料。</p>
+          <ul class="ac-vars">
+            <li><code>D<sub>phase</sub></code>：該工項於甘特圖的工期天數</li>
+            <li><code>ArrivalQty</code>：排定進場之總數量</li>
+          </ul>
+        </div>
+        <div class="algo-card reveal">
+          <div class="ac-header">
+            <span class="ac-icon">⚠️</span>
+            <h4>瓶頸懲罰機制</h4>
+          </div>
+          <div class="ac-formula">
+            <code>Penalty = (d<sub>ij</sub> / d<sub>max</sub>)<sup>2</sup></code>
+          </div>
+          <p>若擺放位置過遠，將觸發指數型懲罰扣分，避免 AI 產生不合邏輯的遠距配置。</p>
+          <ul class="ac-vars">
+            <li><code>d<sub>max</sub></code>：場地理論最大對角線距離</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== BENEFITS ===== -->
   <section class="benefits" id="benefits">
     <div class="container">
@@ -323,8 +829,8 @@
               <span class="ring-num counter" data-target="38">0</span><span class="ring-unit">%</span>
             </div>
           </div>
-          <h4>搬運距離降低</h4>
-          <p>材料從堆放點至施工點的平均搬運距離，由 85m 縮短至 52m</p>
+          <h4>搬運距離縮短</h4>
+          <p>透過 AI 演算法與熱度圖輔助，高日耗材料被精準配置於施工區旁，平均搬運距離大幅下降。</p>
         </div>
 
         <div class="metric-card reveal" id="mc-2">
@@ -337,8 +843,8 @@
               <span class="ring-num counter" data-target="45">0</span><span class="ring-unit">%</span>
             </div>
           </div>
-          <h4>工時減少</h4>
-          <p>材料搬運與尋找所耗費的無效工時，顯著降低，釋出更多施工時間</p>
+          <h4>二次搬運減少</h4>
+          <p>結合甘特圖排程，確保材料 JIT 進場，避免提早堆積引發的無效搬運。</p>
         </div>
 
         <div class="metric-card reveal" id="mc-3">
@@ -351,8 +857,8 @@
               <span class="ring-num counter" data-target="60">0</span><span class="ring-unit">%</span>
             </div>
           </div>
-          <h4>安全性提升</h4>
-          <p>動線衝突與材料堆放不當造成的職災風險，大幅下降</p>
+          <h4>空間利用率提升</h4>
+          <p>透過 2D 模擬器即時防呆與空間網格化配置，大幅提升現場坪效與動線順暢度。</p>
         </div>
 
         <div class="metric-card reveal" id="mc-4">
@@ -365,8 +871,8 @@
               <span class="ring-num counter" data-target="52">0</span><span class="ring-unit">%</span>
             </div>
           </div>
-          <h4>施工效率提升</h4>
-          <p>整體施工作業順暢度提升，工期縮短，成本控制更為精準</p>
+          <h4>協作決策加速</h4>
+          <p>藉由 Socket.IO 即時同步技術，讓主任與包商能線上進行零延遲溝通，圖面修改瞬間同步。</p>
         </div>
       </div>
 
@@ -456,6 +962,17 @@
           </div>
           <canvas id="riskChart" height="160"></canvas>
         </div>
+        <!-- Chart 4: 時程評分與庫存趨勢 -->
+        <div class="chart-card chart-full reveal" id="trendChartCard" style="display:none; margin-top: 1.5rem;">
+          <div class="chart-header">
+            <h3>材料排程每日評分與庫存變化趨勢</h3>
+            <div class="chart-legend">
+              <span class="leg-item"><i style="background:#00b4ff"></i>當日綜合評分</span>
+              <span class="leg-item"><i style="background:#8b5cf6"></i>材料總庫存量</span>
+            </div>
+          </div>
+          <canvas id="trendChart" height="160"></canvas>
+        </div>
       </div>
       <!-- 圖表過濾器 -->
       <div class="chart-filter" id="chartFilter">
@@ -464,435 +981,6 @@
         <label><input type="checkbox" class="cf-check" value="混凝土" checked> 混凝土</label>
         <label><input type="checkbox" class="cf-check" value="模板" checked> 模板</label>
         <label><input type="checkbox" class="cf-check" value="管線" checked> 管線</label>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===== SCHEDULE ===== -->
-  <section class="schedule" id="schedule">
-    <div class="container">
-      <div class="section-header">
-        <div class="section-tag">CONSTRUCTION SCHEDULE</div>
-        <h2 class="section-title">施工排程<span class="accent">甘特圖</span></h2>
-        <p class="section-desc">材料配置最佳化如何帶動整體施工時程提前完成</p>
-      </div>
-      <div class="gantt-card reveal">
-        <div class="gantt-toolbar">
-          <div class="gantt-tabs">
-            <button class="gtab active" data-mode="before">傳統排程</button>
-            <button class="gtab" data-mode="after">最佳化排程</button>
-            <button class="gtab-edit" id="editGanttBtn" style="background:transparent; border:1px solid var(--border-glow); color:var(--accent); border-radius:8px; padding:0.4rem 1rem; cursor:pointer; font-weight:600; margin-left:10px;">✏️ 編輯排程</button>
-          </div>
-          <div class="gantt-summary" id="ganttSummary">
-            <span id="ganttTotalDays">總工期：<strong>84天</strong></span>
-            <span class="gsep">·</span>
-            <span id="ganttSaved">節省：<strong class="danger">0天</strong></span>
-          </div>
-        </div>
-        <div class="gantt-wrap">
-          <canvas id="ganttCanvas"></canvas>
-        </div>
-        <div class="gantt-phases" id="ganttPhases"></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===== METHODOLOGY ===== -->
-  <section class="methodology" id="methodology">
-    <div class="container">
-      <div class="section-header">
-        <div class="section-tag">RESEARCH METHODOLOGY</div>
-        <h2 class="section-title">研究方法與<span class="accent">演算法說明</span></h2>
-        <p class="section-desc">本研究結合 BIM 空間分析與最短路徑演算法，建立材料堆放最佳化模型</p>
-      </div>
-
-      <div class="method-flow">
-        <div class="mflow-step reveal" data-index="0">
-          <div class="mf-icon" style="--c:#3d8bff">📐</div>
-          <div class="mf-num">01</div>
-          <h4>現場資料蒐集</h4>
-          <p>量測工地尺寸、記錄施工序列、建立材料需求清單與使用頻率分析</p>
-          <div class="mf-tags"><span>現場調查</span><span>材料清冊</span></div>
-        </div>
-        <div class="mflow-arrow">→</div>
-        <div class="mflow-step reveal" data-index="1">
-          <div class="mf-icon" style="--c:#8b5cf6">🏗️</div>
-          <div class="mf-num">02</div>
-          <h4>BIM 模型建立</h4>
-          <p>利用 Revit 建構施工現場 3D 模型，定義施工區、材料區、通道等空間邊界</p>
-          <div class="mf-tags"><span>Revit</span><span>空間定義</span></div>
-        </div>
-        <div class="mflow-arrow">→</div>
-        <div class="mflow-step reveal" data-index="2">
-          <div class="mf-icon" style="--c:#ff6b35">🔢</div>
-          <div class="mf-num">03</div>
-          <h4>距離矩陣計算</h4>
-          <p>以曼哈頓距離計算各潛在堆放點至施工點的搬運距離，建立 n×m 距離矩陣</p>
-          <div class="mf-tags"><span>曼哈頓距離</span><span>距離矩陣</span></div>
-        </div>
-        <div class="mflow-arrow">→</div>
-        <div class="mflow-step reveal" data-index="3">
-          <div class="mf-icon" style="--c:#ffc947">⚡</div>
-          <div class="mf-num">04</div>
-          <h4>最佳化演算</h4>
-          <p>結合貪婪演算法與限制條件（安全走廊、衝突避免），求解最優配置方案</p>
-          <div class="mf-tags"><span>貪婪演算法</span><span>限制求解</span></div>
-        </div>
-        <div class="mflow-arrow">→</div>
-        <div class="mflow-step reveal" data-index="4">
-          <div class="mf-icon" style="--c:#00d68f">✅</div>
-          <div class="mf-num">05</div>
-          <h4>方案驗證</h4>
-          <p>模擬施工流程驗證配置可行性，計算搬運距離、衝突次數及安全指標改善率</p>
-          <div class="mf-tags"><span>模擬驗證</span><span>KPI 評估</span></div>
-        </div>
-      </div>
-
-      <div class="algo-cards">
-        <div class="algo-card reveal">
-          <div class="ac-header">
-            <span class="ac-icon">📊</span>
-            <h4>目標函數</h4>
-          </div>
-          <div class="ac-formula">
-            <code>min Σ (d<sub>ij</sub> × f<sub>i</sub>)</code>
-          </div>
-          <p>最小化所有材料搬運距離與使用頻率之加權總和</p>
-          <ul class="ac-vars">
-            <li><code>d<sub>ij</sub></code> — 材料 i 至施工點 j 的距離</li>
-            <li><code>f<sub>i</sub></code> — 材料 i 的使用頻率權重</li>
-          </ul>
-        </div>
-        <div class="algo-card reveal">
-          <div class="ac-header">
-            <span class="ac-icon">🛡️</span>
-            <h4>安全限制條件</h4>
-          </div>
-          <div class="ac-formula">
-            <code>C<sub>exit</sub> = ∅ &amp; W<sub>path</sub> ≥ 1.5m</code>
-          </div>
-          <p>緊急逃生走廊不得有任何材料堆置，且通道寬度不得小於 1.5 公尺</p>
-          <ul class="ac-vars">
-            <li><code>C<sub>exit</sub></code> — 出口走廊佔用集合</li>
-            <li><code>W<sub>path</sub></code> — 通道最小寬度</li>
-          </ul>
-        </div>
-        <div class="algo-card reveal">
-          <div class="ac-header">
-            <span class="ac-icon">🔀</span>
-            <h4>動線衝突判斷</h4>
-          </div>
-          <div class="ac-formula">
-            <code>P<sub>i</sub> ∩ P<sub>j</sub> = ∅ , i ≠ j</code>
-          </div>
-          <p>不同材料的搬運路徑不得交叉，以消除動線衝突造成的停工等待</p>
-          <ul class="ac-vars">
-            <li><code>P<sub>i</sub></code> — 材料 i 的搬運路徑集合</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===== CALCULATOR ===== -->
-  <section class="calculator" id="calculator">
-    <div class="container">
-      <div class="section-header">
-        <div class="section-tag">ROI CALCULATOR</div>
-        <h2 class="section-title">成本節省<span class="accent">試算機</span></h2>
-        <p class="section-desc">輸入您的工地規模，即時試算導入最佳化後的預估節省效益</p>
-      </div>
-
-      <div class="calc-layout">
-        <div class="calc-inputs">
-          <h3 class="ci-title">工地參數設定</h3>
-
-          <div class="ci-row">
-            <div class="ci-label">
-              <span>工地面積</span>
-              <strong id="vArea">1000 m²</strong>
-            </div>
-            <input type="range" id="rArea" class="calc-slider" min="200" max="5000" step="100" value="1000">
-            <div class="ci-range-labels"><span>200m²</span><span>5000m²</span></div>
-          </div>
-
-          <div class="ci-row">
-            <div class="ci-label">
-              <span>工人數量</span>
-              <strong id="vWorkers">50 人</strong>
-            </div>
-            <input type="range" id="rWorkers" class="calc-slider" min="10" max="300" step="10" value="50">
-            <div class="ci-range-labels"><span>10人</span><span>300人</span></div>
-          </div>
-
-          <div class="ci-row">
-            <div class="ci-label">
-              <span>總工期</span>
-              <strong id="vDays">180 天</strong>
-            </div>
-            <input type="range" id="rDays" class="calc-slider" min="30" max="730" step="10" value="180">
-            <div class="ci-range-labels"><span>30天</span><span>730天</span></div>
-          </div>
-
-          <div class="ci-row">
-            <div class="ci-label">
-              <span>工人日薪</span>
-              <strong id="vWage">2500 元</strong>
-            </div>
-            <input type="range" id="rWage" class="calc-slider" min="1000" max="6000" step="100" value="2500">
-            <div class="ci-range-labels"><span>1000元</span><span>6000元</span></div>
-          </div>
-
-          <div class="calc-note">💡 計算基於 38% 搬運距離縮短、45% 工時節省之研究數據</div>
-        </div>
-
-        <div class="calc-results">
-          <div class="cr-header">
-            <span class="cr-badge"><span class="cr-dot"></span>即時試算結果</span>
-            <button id="exportReportBtn" style="background:transparent; border:1px solid rgba(0,255,208,0.35); color:#00ffd0; border-radius:8px; padding:0.35rem 0.9rem; cursor:pointer; font-size:0.78rem; font-weight:600;">📄 匯出報告</button>
-          </div>
-          <div class="cr-grid">
-            <div class="cr-card" id="crHours">
-              <svg class="cr-ring-svg" viewBox="0 0 80 80">
-                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
-                <circle class="cr-ring-fill" id="ringHours" cx="40" cy="40" r="32" style="stroke:#00b4ff"/>
-              </svg>
-              <div class="cr-ring-center">
-                <div class="cr-icon">⏱️</div>
-                <div class="cr-num" id="numHours">0</div>
-                <div class="cr-unit">工時</div>
-              </div>
-              <div class="cr-label">節省搬運工時</div>
-            </div>
-            <div class="cr-card" id="crCost">
-              <svg class="cr-ring-svg" viewBox="0 0 80 80">
-                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
-                <circle class="cr-ring-fill" id="ringCost" cx="40" cy="40" r="32" style="stroke:#00ffd0"/>
-              </svg>
-              <div class="cr-ring-center">
-                <div class="cr-icon">💰</div>
-                <div class="cr-num" id="numCost">0</div>
-                <div class="cr-unit">元</div>
-              </div>
-              <div class="cr-label">節省勞務成本</div>
-            </div>
-            <div class="cr-card" id="crConflict">
-              <svg class="cr-ring-svg" viewBox="0 0 80 80">
-                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
-                <circle class="cr-ring-fill" id="ringConflict" cx="40" cy="40" r="32" style="stroke:#ff6b35"/>
-              </svg>
-              <div class="cr-ring-center">
-                <div class="cr-icon">🔀</div>
-                <div class="cr-num" id="numConflict">0</div>
-                <div class="cr-unit">次</div>
-              </div>
-              <div class="cr-label">減少動線衝突</div>
-            </div>
-            <div class="cr-card" id="crSafety">
-              <svg class="cr-ring-svg" viewBox="0 0 80 80">
-                <circle class="cr-ring-bg" cx="40" cy="40" r="32"/>
-                <circle class="cr-ring-fill" id="ringSafety" cx="40" cy="40" r="32" style="stroke:#ffc947"/>
-              </svg>
-              <div class="cr-ring-center">
-                <div class="cr-icon">🛡️</div>
-                <div class="cr-num" id="numSafety">0</div>
-                <div class="cr-unit">件</div>
-              </div>
-              <div class="cr-label">預防安全事故</div>
-            </div>
-          </div>
-          <div class="cr-total">
-            <div class="crt-label">預估總節省效益</div>
-            <div class="crt-val" id="totalSave">NT$ 0</div>
-            <div class="crt-sub">（含直接人工成本 + 停工損失估算）</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===== SIMULATOR ===== -->
-  <section class="simulator" id="simulator">
-    <div class="container">
-      <div class="section-header">
-        <div class="section-tag">INTERACTIVE SIMULATOR · REAL-TIME COLLABORATION</div>
-        <h2 class="section-title">互動式<span class="accent">最佳化模擬器</span></h2>
-        <p class="section-desc">多人即時協作 — 拖曳材料至工地格網，所有人同步看見操作變化</p>
-      </div>
-
-      <!-- 協作狀態列 -->
-      <div class="collab-bar" id="collabBar">
-        <div class="cb-left">
-          <span class="cb-live-dot"></span>
-          <span id="cbRoomName">未連線</span>
-          <span class="cb-sep">·</span>
-          <span id="cbOnline">0</span> 人協作中
-        </div>
-        <div class="cb-users" id="cbUsers"></div>
-        <div class="cb-right">
-          <button class="cb-btn" id="cbShareBtn">🔗 邀請協作</button>
-          <button class="cb-btn cb-btn-history" id="cbHistoryBtn">📋 操作記錄</button>
-        </div>
-      </div>
-
-      <div class="sim-layout">
-        <!-- LEFT: Grid + Toolbox -->
-        <div class="sim-left">
-
-          <!-- ── 模式切換列 ── -->
-          <div class="sim-mode-bar">
-            <button class="mode-tab active" id="modeLayoutBtn">📐 設定佈局</button>
-            <button class="mode-tab" id="modePlaceBtn">🔧 放置材料</button>
-            <span class="mode-tip" id="modeTip">先繪製工地格網配置，再放置材料</span>
-          </div>
-
-          <!-- ── 佈局繪製面板 (layout mode) ── -->
-          <div class="layout-palette" id="layoutPalette">
-            <div class="lp-hint">選擇類型 → 點擊或拖曳格子進行繪製</div>
-            <div class="lp-types">
-              <button class="lp-btn lp-active" data-ctype="work">
-                <span class="lp-swatch lp-sw-work"></span>施工區
-              </button>
-              <button class="lp-btn" data-ctype="exit">
-                <span class="lp-swatch lp-sw-exit"></span>安全出口
-              </button>
-              <button class="lp-btn" data-ctype="corridor">
-                <span class="lp-swatch lp-sw-corr"></span>安全走廊
-              </button>
-              <button class="lp-btn" data-ctype="free">
-                <span class="lp-swatch lp-sw-free"></span>可配置區
-              </button>
-            </div>
-            <div class="lp-bottom">
-              <button class="lp-reset-btn" id="resetLayoutBtn">↺ 重置預設</button>
-              <button class="lp-confirm-btn" id="confirmLayoutBtn">✅ 確認佈局，開始放置</button>
-            </div>
-          </div>
-
-          <div class="toolbox">
-            <div class="toolbox-title">材料工具箱 <span class="tb-hint">拖曳至格網</span></div>
-            <div class="mat-tools" id="matTools">
-              <div class="mat-tool" data-type="steel" draggable="true">
-                <div class="mt-swatch swatch-steel"></div>
-                <span class="mt-name">鋼筋</span>
-                <span class="mt-cnt" id="cntSteel">×2</span>
-                <span class="mt-freq freq-high">高頻</span>
-              </div>
-              <div class="mat-tool" data-type="concrete" draggable="true">
-                <div class="mt-swatch swatch-concrete"></div>
-                <span class="mt-name">混凝土</span>
-                <span class="mt-cnt" id="cntConcrete">×2</span>
-                <span class="mt-freq freq-high">高頻</span>
-              </div>
-              <div class="mat-tool" data-type="formwork" draggable="true">
-                <div class="mt-swatch swatch-formwork"></div>
-                <span class="mt-name">模板</span>
-                <span class="mt-cnt" id="cntFormwork">×2</span>
-                <span class="mt-freq freq-mid">中頻</span>
-              </div>
-              <div class="mat-tool" data-type="pipe" draggable="true">
-                <div class="mt-swatch swatch-pipe"></div>
-                <span class="mt-name">管線</span>
-                <span class="mt-cnt" id="cntPipe">×2</span>
-                <span class="mt-freq freq-low">低頻</span>
-              </div>
-            </div>
-            <div class="toolbox-note">💡 雙擊格內材料可移除</div>
-            <button id="addCustomMatBtn" class="lp-confirm-btn" style="margin-top: 10px; background: rgba(0,255,208,0.1); color: #00ffd0; border: 1px dashed #00ffd0; cursor: pointer; width: 100%; padding: 8px;">+ 新增自定義材料</button>
-          </div>
-
-          <div class="grid-wrap">
-            <div class="site-grid" id="siteGrid"></div>
-            <div class="grid-legend">
-              <span><i class="lg-box lg-work"></i>施工區</span>
-              <span><i class="lg-box lg-exit"></i>安全出口</span>
-              <span><i class="lg-box lg-free"></i>可配置區</span>
-              <span><i class="lg-box lg-corr"></i>安全走廊</span>
-            </div>
-          </div>
-
-          <div class="sim-actions">
-            <button id="autoOptBtn" class="btn-ai">⚡ AI 自動最佳化</button>
-            <button id="heatmapBtn" class="btn-reset">🔥 熱度圖</button>
-            <button id="undoBtn"    class="btn-reset" title="Ctrl+Z">↩ 撤销</button>
-            <button id="redoBtn"    class="btn-reset" title="Ctrl+Y">↪ 重做</button>
-            <button id="resetBtn"   class="btn-reset">↺ 重置</button>
-          </div>
-        </div>
-
-        <!-- CENTER: Cursor overlay (injected by JS) -->
-        <!-- RIGHT: Score Panel -->
-        <div class="sim-right">
-          <div class="score-panel">
-            <div class="sp-top">
-              <span class="sp-live"><span class="sp-dot"></span>AI 即時評估</span>
-            </div>
-
-            <div class="overall-wrap">
-              <div class="overall-ring-box">
-                <svg viewBox="0 0 120 120" id="overallSvg">
-                  <circle class="or-bg"   cx="60" cy="60" r="50"/>
-                  <circle class="or-prog" cx="60" cy="60" r="50" id="orProg"/>
-                </svg>
-                <div class="overall-num-box">
-                  <span id="overallNum">0</span><small>/100</small>
-                </div>
-              </div>
-              <div class="overall-text">
-                <p class="ov-label">綜合評分</p>
-                <p class="ov-status" id="ovStatus">尚未配置材料</p>
-                <div class="grade-chip" id="gradeChip">—</div>
-              </div>
-            </div>
-
-            <div class="score-bars">
-              <div class="sbar-row">
-                <span class="sbar-lbl">📏 搬運距離</span>
-                <span class="sbar-num" id="numDist">0</span>
-              </div>
-              <div class="sbar-track"><div class="sbar-fill fill-blue"  id="barDist"  style="width:0%"></div></div>
-
-              <div class="sbar-row">
-                <span class="sbar-lbl">🔀 動線衝突</span>
-                <span class="sbar-num" id="numConf">0</span>
-              </div>
-              <div class="sbar-track"><div class="sbar-fill fill-cyan"  id="barConf"  style="width:0%"></div></div>
-
-              <div class="sbar-row">
-                <span class="sbar-lbl">🛡️ 安全通道</span>
-                <span class="sbar-num" id="numSafe">0</span>
-              </div>
-              <div class="sbar-track"><div class="sbar-fill fill-green" id="barSafe"  style="width:0%"></div></div>
-
-              <div class="sbar-row">
-                <span class="sbar-lbl">⚡ 施工效率</span>
-                <span class="sbar-num" id="numEff">0</span>
-              </div>
-              <div class="sbar-track"><div class="sbar-fill fill-orange" id="barEff"  style="width:0%"></div></div>
-            </div>
-
-            <div class="ai-box" id="aiBox">
-              <div class="ai-avatar">🤖</div>
-              <div class="ai-msg">
-                <strong>AI 建議</strong>
-                <p id="aiMsg">請拖曳材料至工地格網，AI 將即時分析您的配置方案並給出優化建議。</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 聊天室 -->
-      <div class="chat-panel" id="chatPanel">
-        <div class="chat-header">
-          <span>💬 協作聊天室</span>
-          <span class="chat-count" id="chatCount">0</span>
-        </div>
-        <div class="chat-messages" id="chatMessages"></div>
-        <div class="chat-input-row">
-          <input type="text" id="chatInput" class="chat-input" placeholder="輸入訊息… (Enter 送出)" maxlength="200" />
-          <button id="chatSendBtn" class="chat-send-btn">送出</button>
-        </div>
       </div>
     </div>
   </section>
@@ -937,7 +1025,7 @@
   <div class="collab-overlay" id="ganttModalOverlay" style="display:none; z-index:10000; align-items:center; justify-content:center;">
     <div class="co-box" style="width: 90%; max-width: 900px; max-height: 90vh; overflow-y: auto;">
       <h2 class="co-title">編輯施工排程</h2>
-      <p class="co-desc" style="margin-bottom: 20px;">可新增、刪除施工階段，並調整傳統與最佳化排程的起始週數與工期。</p>
+      <p class="co-desc" style="margin-bottom: 20px;">可新增、刪除施工階段，並調整各施工項目的起始週數與工期。</p>
       
       <div id="ganttEditorList" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px;">
       </div>
@@ -952,33 +1040,65 @@
 
   <!-- ===== 協作入口覆蓋層 ===== -->
   <div class="collab-overlay" id="collabOverlay">
-    <div class="co-box">
-      <div class="co-logo">⬡ SmartSite<em>Pro</em></div>
-      <h2 class="co-title">即時協作工地模擬</h2>
-      <p class="co-desc">與團隊成員同步規劃材料配置，所有操作即時廣播至所有協作者</p>
+    <div class="co-box" id="authBox">
+      <div class="co-logo">🛡️ SmartSite<em>Pro</em></div>
+      <h2 class="co-title">登入系統</h2>
+      <p class="co-desc">請登入或註冊帳號以進入工地模擬平台</p>
+      
+      <div class="co-field" style="margin-bottom:1rem;">
+        <label>帳號 (僅限純英文與數字)</label>
+        <input type="text" id="authUsername" placeholder="請輸入純英文或數字" />
+      </div>
+      <div class="co-field" style="margin-bottom:1rem;">
+        <label>密碼</label>
+        <input type="password" id="authPassword" placeholder="請輸入密碼" />
+      </div>
+      <div class="co-field" id="authRoleField" style="display:none; margin-bottom:1rem;">
+        <label>註冊身分</label>
+        <select id="authRole" style="width:100%; padding:0.8rem; background:rgba(0,0,0,0.2); border:1px solid var(--border); color:#fff; border-radius:6px; font-size:0.95rem; outline:none;">
+          <option value="工地主任" style="color:#000;">工地主任</option>
+          <option value="建築師" style="color:#000;">建築師</option>
+          <option value="專案經理" style="color:#000;">專案經理</option>
+          <option value="營造廠" style="color:#000;">營造廠</option>
+          <option value="其他" style="color:#000;">其他</option>
+        </select>
+      </div>
+      <button class="co-join-btn" id="authLoginBtn" style="margin-top:0.5rem;">🔑 登入</button>
+      <button class="co-join-btn" id="authRegisterBtn" style="display:none; margin-top:0.5rem; background:linear-gradient(135deg, #f39c12, #e67e22);">📝 送出註冊申請</button>
+      <p style="text-align:center; margin-top:1.5rem; font-size:0.9rem;"><a href="#" id="authToggleLink" style="color:#00b4ff; text-decoration:none;">沒有帳號？點此註冊</a></p>
+    </div>
+
+    <div class="co-box" id="siteSelectionBox" style="display:none; min-width:400px;">
+      <div class="co-logo">🏗️ SmartSite<em>Pro</em></div>
+      <h2 class="co-title">選擇專案工地</h2>
+      <p class="co-desc">登入身分：<span id="loggedInUser" style="color:#00d68f; font-weight:bold;"></span></p>
 
       <div class="co-field">
-        <label>您的暱稱</label>
-        <input type="text" id="coNickname" placeholder="例如：王工程師" maxlength="20" />
+        <label>選擇專案工地</label>
+        <div style="display:flex; gap:10px;">
+          <select id="coSiteSelect" style="flex:1; padding:0.8rem; background:rgba(0,0,0,0.2); border:1px solid var(--border); color:#fff; border-radius:6px; font-size:0.95rem; outline:none;">
+            <option value="" style="color:#000;">載入中...</option>
+          </select>
+          <button id="coRefreshSitesBtn" style="padding:0 15px; border-radius:6px; border:1px solid var(--border); background:rgba(255,255,255,0.1); color:#fff; cursor:pointer;" title="重新整理工地列表">🔄</button>
+        </div>
       </div>
 
-      <div class="co-room-opts">
-        <div class="co-opt-card" id="coOptNew">
-          <div class="co-opt-icon">🏗️</div>
-          <strong>建立新房間</strong>
-          <p>開啟全新工地模擬空間</p>
+      <div id="coGcPanel" style="display:none; margin-bottom:1.5rem; padding:1rem; background:rgba(255,255,255,0.05); border-radius:6px; border:1px dashed #ffc947;">
+        <label style="color:#ffc947; margin-bottom:0.5rem; display:block; font-weight:bold;">營造廠專用：工地管理</label>
+        <div style="display:flex; gap:10px; margin-bottom:10px;">
+          <input type="text" id="coNewSiteName" placeholder="輸入新工地名稱" maxlength="30" style="flex:1; padding:0.6rem; border-radius:4px; border:none; outline:none;" />
+          <button id="coAddSiteBtn" style="padding:0 15px; border-radius:4px; background:#00d68f; color:#fff; border:none; cursor:pointer; font-weight:bold;">➕ 新增工地</button>
         </div>
-        <div class="co-opt-or">或</div>
-        <div class="co-opt-card" id="coOptJoin">
-          <div class="co-opt-icon">🔗</div>
-          <strong>加入現有房間</strong>
-          <p>輸入房間代碼加入協作</p>
-          <input type="text" id="coRoomCode" placeholder="房間代碼 (如 ABC12345)" maxlength="10" onclick="event.stopPropagation()" />
-        </div>
+        <button id="coDeleteSiteBtn" style="width:100%; padding:0.6rem; border-radius:4px; background:rgba(255,71,87,0.2); color:#ff4757; border:1px solid #ff4757; cursor:pointer; margin-bottom:15px;">🗑️ 刪除目前選中的工地</button>
+        
+        <label style="color:#ffc947; margin-bottom:0.5rem; display:block; font-weight:bold; border-top:1px dashed #ffc947; padding-top:10px;">待審核帳號列表：</label>
+        <div id="pendingUsersList" style="max-height:150px; overflow-y:auto; font-size:0.9rem; margin-bottom:10px;">載入中...</div>
+        <button id="coRefreshUsersBtn" style="width:100%; padding:0.4rem; border-radius:4px; background:rgba(255,255,255,0.1); color:#fff; border:1px solid var(--border); cursor:pointer;">🔄 重新整理列表</button>
       </div>
 
       <button class="co-join-btn" id="coJoinBtn">🚀 進入工地</button>
-      <p class="co-note">* 同一房間的所有操作（佈局繪製、材料放置、AI 最佳化）均即時同步</p>
+      <button class="co-skip-btn" id="coSkipBtn" style="margin-top:10px; background:rgba(255,255,255,0.1);">🚪 登出系統</button>
+      <p class="co-note">* 同一房間內所有操作皆為即時同步</p>
     </div>
   </div>
 
@@ -996,7 +1116,7 @@
   <div class="toast-stack" id="toastStack"></div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="script.js"></script>
-  <script src="collab.js"></script>
+  <script src="script.js?v=1.8"></script>
+  <script src="collab.js?v=1.8"></script>
 </body>
 </html>

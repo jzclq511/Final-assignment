@@ -15,6 +15,9 @@
   justify-content: center;
   animation: co-in 0.4s ease;
 }
+.collab-overlay.hidden {
+  display: none !important;
+}
 @keyframes co-in {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -158,6 +161,26 @@
   box-shadow: 0 8px 30px rgba(0, 180, 255, 0.35);
 }
 .co-join-btn:active { transform: translateY(0); }
+
+.co-skip-btn {
+  width: 100%;
+  padding: 11px;
+  background: transparent;
+  border: 1.5px solid rgba(0, 180, 255, 0.25);
+  border-radius: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+  letter-spacing: 0.02em;
+  margin-top: 10px;
+}
+.co-skip-btn:hover {
+  background: rgba(0, 180, 255, 0.08);
+  border-color: rgba(0, 180, 255, 0.5);
+  color: rgba(255, 255, 255, 0.85);
+}
 
 .co-note {
   color: rgba(255,255,255,0.25);
